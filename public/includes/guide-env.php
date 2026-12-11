@@ -542,6 +542,7 @@ function guide_render_shard_tuning(array $cfg): void
         guide_render_tuning_table('Idle streak', [
             ['label' => 'Step every', 'value' => guide_format_duration((int) $cfg['v3StreakStepSec'])],
             ['label' => 'Reward per step', 'value' => '-' . guide_format_duration((int) $cfg['v3StreakRewardSec']) . ' timer'],
+            ['label' => 'Resume notice', 'value' => 'once per UTC day'],
         ]);
     }
 

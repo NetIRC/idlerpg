@@ -24,7 +24,7 @@ import { alignmentIdleHint, alignmentIdleRate, alignmentLabel } from './alignmen
 import { durationIt } from './duration.js';
 import { addTimerTrendIdleGain } from './timer-trend.js';
 import { penttl, ttl } from './math.js';
-import { MSG } from './messages.js';
+import { MSG, streakDailyResumeNotice } from './messages.js';
 import { consultOmen, formatChronicleLine, OMEN_COOLDOWN_SEC, omenHintEligible } from './chronicle-omen.js';
 import { pickChannelHint } from './channel-hint.js';
 import { ircNickInChannel, normalizeIrcNick } from './irc-presence.js';
@@ -56,7 +56,6 @@ export class GameEngine {
   private static readonly MAX_LEVELUPS_PER_TICK = 8;
   private static readonly LEVEL_ACTION_WINDOW_SEC = 5 * 60;
   private static readonly LEVEL_ACTION_REMINDER_AFTER_SEC = Math.floor(GameEngine.LEVEL_ACTION_WINDOW_SEC / 2);
-  private static readonly STREAK_NOTICE_MIN_GAP_SEC = 20 * 60;
   private static readonly NETSPLIT_GRACE_KEY_PREFIX = 'netsplit_grace_until_';
 
   constructor(private cfg: AppConfig) {
@@ -427,15 +426,8 @@ export class GameEngine {
     return true;
   }
 
-  /** Session ended on purpose — must not be revived by stale-session repair while nick stays in channel. */
-  private static readonly EXPLICIT_SESSION_CLOSE_REASONS = new Set([
-    'logout',
-    'kick',
-    'admin_forcelogout',
-    'admin_resetpass',
-    'netsplit',
-    'netsplit_expired',
-  ]);
+  /** Only suspended PART/QUIT (or legacy empty reason) may be revived without LOGIN. */
+  private static readonly STALE_RECOVER_REASONS = new Set(['', 'quit', 'part']);
 
   private canAutoRecoverJoin(
     characterName: string,
@@ -446,7 +438,7 @@ export class GameEngine {
     if (!characterName.trim()) return false;
     if (!Number.isFinite(offlineAt) || offlineAt <= 0) return false;
     const reason = lastOfflineReason.trim().toLowerCase();
-    if (GameEngine.EXPLICIT_SESSION_CLOSE_REASONS.has(reason)) return false;
+    if (!GameEngine.STALE_RECOVER_REASONS.has(reason)) return false;
     // Do not auto-recover very old rows.
     if (now - offlineAt > 7 * 24 * 3600) return false;
     const since = Math.max(0, offlineAt - 15);
@@ -1232,8 +1224,30 @@ export class GameEngine {
   private resetIdleStreak(playerId: number): void {
     if (!this.cfg.v3ModeEnabled || !this.cfg.v3StreakEnabled) return;
     this.db.prepare('UPDATE players SET idle_streak_sec = 0 WHERE id = ?').run(playerId);
-    metaSetInt(this.db, `streak_notice_pending_${playerId}`, 0);
-    metaSetInt(this.db, `streak_notice_next_at_${playerId}`, 0);
+  }
+
+  /** One private resume per UTC day; streak timer rewards still apply as they are earned. */
+  private flushDailyStreakNotice(p: PlayerRow, now: number, announcements: GameAnnouncement[]): void {
+    if (!p.irc_nick) return;
+    const pendingKey = `streak_notice_pending_${p.id}`;
+    const dayKey = `streak_notice_day_${p.id}`;
+    const pending = Math.max(0, metaGetInt(this.db, pendingKey) ?? 0);
+    if (pending <= 0) return;
+    const day = this.bountyDayIndex(now);
+    const lastDay = Math.max(0, metaGetInt(this.db, dayKey) ?? 0);
+    if (lastDay === 0) {
+      metaSetInt(this.db, dayKey, day);
+      return;
+    }
+    if (day === lastDay) return;
+    announcements.push({
+      target: 'notice',
+      nick: p.irc_nick,
+      text: streakDailyResumeNotice(durationIt(pending), lastDay, day),
+      tone: 'gain',
+    });
+    metaSetInt(this.db, pendingKey, 0);
+    metaSetInt(this.db, dayKey, day);
   }
 
   private netsplitGraceKey(playerId: number): string {
@@ -1428,29 +1442,11 @@ export class GameEngine {
           next = Math.max(1, next - bonus);
           streakRewards += gainedBands;
           insertRealmEvent(this.db, 'streak_reward', `${p.character_name} -${durationIt(bonus)}`);
-          // Aggregate streak notices to avoid spammy fixed-interval messaging.
           const pendingKey = `streak_notice_pending_${p.id}`;
-          const nextNoticeKey = `streak_notice_next_at_${p.id}`;
           const pending = Math.max(0, metaGetInt(this.db, pendingKey) ?? 0) + bonus;
-          const nextNoticeAt = Math.max(0, metaGetInt(this.db, nextNoticeKey) ?? 0);
-          const noticeGapBase = Math.max(
-            GameEngine.STREAK_NOTICE_MIN_GAP_SEC,
-            Math.floor(step * 1.75),
-          );
-          const noticeJitter = p.id % 91;
-          if (p.irc_nick && (nextNoticeAt === 0 || now >= nextNoticeAt)) {
-            announcements.push({
-              target: 'notice',
-              nick: p.irc_nick,
-              text: `Idle streak momentum: -${durationIt(pending)} total from your level timer.`,
-              tone: 'gain',
-            });
-            metaSetInt(this.db, pendingKey, 0);
-            metaSetInt(this.db, nextNoticeKey, now + noticeGapBase + noticeJitter);
-          } else {
-            metaSetInt(this.db, pendingKey, pending);
-          }
+          metaSetInt(this.db, pendingKey, pending);
         }
+        this.flushDailyStreakNotice(p, now, announcements);
       }
 
       if (this.cfg.v3ModeEnabled && this.cfg.v3BountyEnabled) {

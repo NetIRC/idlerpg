@@ -9,3 +9,16 @@ export const MSG = {
   nickAlreadyLinked:
     'This IRC nick is already linked to another character. Log in with that character or switch IRC nick before REGISTER.',
 } as const;
+
+export function utcDayLabel(dayIndex: number): string {
+  if (!Number.isFinite(dayIndex) || dayIndex <= 0) return '';
+  return new Date(dayIndex * 86400 * 1000).toISOString().slice(0, 10);
+}
+
+export function streakDailyResumeNotice(savedLabel: string, fromDayIndex: number, toDayIndex: number): string {
+  const from = utcDayLabel(fromDayIndex);
+  const to = utcDayLabel(Math.max(fromDayIndex, toDayIndex - 1));
+  const when =
+    from && to && from !== to ? `${from}–${to} UTC` : from ? `${from} UTC` : 'UTC';
+  return `Idle streak daily resume (${when}): -${savedLabel} from your level timer.`;
+}

@@ -8,9 +8,13 @@ type GrokResult =
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
 
-function cleanLoreText(raw: string): string {
-  const line = raw.replace(/<think>[\s\S]*?<\/think>/gi, '').replace(/\s+/g, ' ').trim();
-  if (!line) return 'The realm is quiet. Even fate declines to comment.';
+function cleanLoreText(raw: string): string | null {
+  const line = raw
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!line) return null;
   if (line.length <= 320) return line;
   return `${line.slice(0, 317)}...`;
 }
@@ -57,13 +61,20 @@ async function requestGrokLine(
       }),
       signal: ctl.signal,
     });
-    if (!res.ok) return { ok: false, err: fallback };
+    if (!res.ok) {
+      const detail = (await res.text().catch(() => '')).slice(0, 240);
+      console.warn(`[ai] Groq ${res.status} model=${cfg.aiGrokModel}${detail ? `: ${detail}` : ''}`);
+      return { ok: false, err: fallback };
+    }
     const data = (await res.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
     };
     const raw = data?.choices?.[0]?.message?.content ?? '';
-    return { ok: true, text: cleanLoreText(raw) };
-  } catch {
+    const text = cleanLoreText(raw);
+    if (!text) return { ok: false, err: fallback };
+    return { ok: true, text };
+  } catch (err) {
+    console.warn(`[ai] Groq request failed model=${cfg.aiGrokModel}:`, err instanceof Error ? err.message : err);
     return { ok: false, err: fallback };
   } finally {
     clearTimeout(timeout);

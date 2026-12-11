@@ -218,7 +218,7 @@ Defaults reflect current code paths in `src/game/*` and config defaults in `src/
 | Duel | PvP action with level-gap limit, cooldowns, and timer swing outcomes. |
 | Gauntlet | PvE trial with cooldown, risk/reward timer outcomes, possible epic branch. |
 | Daily trial (V3) | Timed challenge with bounded reward/penalty. |
-| Idle streak (V3) | Periodic timer reductions for uninterrupted idle presence. |
+| Idle streak (V3) | Periodic timer reductions for uninterrupted idle; one daily resume notice. |
 | Bounty board (V3) | Daily progress objective with one timer reward on completion. |
 | Season pass (V3) | Separate seasonal progression with no base hero reset. |
 | World boss (V3) | Cooperative passive-damage event with shared rewards. |
